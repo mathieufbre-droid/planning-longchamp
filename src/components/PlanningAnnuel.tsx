@@ -55,7 +55,11 @@ export default function PlanningAnnuel({ annee, admin, vacances }: { annee: numb
     const t = setTimeout(() => setAnnulation(null), 10000);
     return () => clearTimeout(t);
   }, [annulation]);
+  // Un déplacement par glisser-déposer doit être confirmé avant d'être enregistré
+  const [aConfirmer, setAConfirmer] = useState<{ r: Reservation; p: Periode } | null>(null);
+  const demanderDeplacement = (r: Reservation, p: Periode) => setAConfirmer({ r, p });
   const deplacer = async (r: Reservation, p: Periode) => {
+    setAConfirmer(null);
     const valeurs = { debut: p.debut, fin: p.fin, type: typePour(p) };
     setReservations((rs) => rs.map((x) => (x.id === r.id ? { ...x, ...valeurs } : x)));
     const { error } = await supabase.from("reservations").update(valeurs).eq("id", r.id);
@@ -97,13 +101,17 @@ export default function PlanningAnnuel({ annee, admin, vacances }: { annee: numb
         </button>
       )}
       <GrilleAnnee annee={annee} mois={moisAffiches} reservations={reservations} vacances={vacances} aujourdhui={aujourdhui}
-        admin={admin} onReserver={nouvelle} onOuvrir={ouvrir} onDeplacer={deplacer} />
+        admin={admin} onReserver={nouvelle} onOuvrir={ouvrir} onDeplacer={demanderDeplacement} apercuForce={aConfirmer} />
 
       {annulation && (
         <div role="status" className="fixed z-50 left-1/2 -translate-x-1/2 bottom-20 md:bottom-6 flex items-center gap-3 bg-slate-900 text-white text-sm rounded-lg shadow-lg px-4 py-2.5 max-w-[92vw]">
           <span className="truncate">{annulation.texte}</span>
           <button type="button" onClick={annuler} className="font-semibold text-sky-300 hover:text-sky-200 shrink-0">Annuler</button>
         </div>
+      )}
+      {aConfirmer && (
+        <ConfirmationDeplacement r={aConfirmer.r} p={aConfirmer.p}
+          onConfirmer={() => deplacer(aConfirmer.r, aConfirmer.p)} onAnnuler={() => setAConfirmer(null)} />
       )}
       {fiche && (
         <FicheReservation brouillon={fiche} admin={admin} reservations={reservations} occupantsConnus={occupantsConnus}
@@ -120,9 +128,10 @@ const iso = (annee: number, mois: number, jour: number) => `${annee}-${String(mo
  * Vue synthétique : une ligne par mois, une colonne par jour (1 → 31).
  * Week-ends sur fond gris, vacances scolaires soulignées en ambre, réservations en barres de couleur avec le nom.
  */
-function GrilleAnnee({ annee, mois, reservations, vacances, aujourdhui, admin, onReserver, onOuvrir, onDeplacer }: {
+function GrilleAnnee({ annee, mois, reservations, vacances, aujourdhui, admin, onReserver, onOuvrir, onDeplacer, apercuForce }: {
   annee: number; mois: number[]; reservations: Reservation[]; vacances: Vacances[]; aujourdhui: string; admin: boolean;
   onReserver: (p: Periode, type: TypeReservation) => void; onOuvrir: (r: Reservation) => void; onDeplacer: (r: Reservation, p: Periode) => void;
+  apercuForce: { r: Reservation; p: Periode } | null;
 }) {
   const colonnes = { gridTemplateColumns: "repeat(31, minmax(0, 1fr))" };
   // Lignes des mois en demi-journées (62 colonnes) : une barre commence l'après-midi du premier jour
@@ -132,8 +141,10 @@ function GrilleAnnee({ annee, mois, reservations, vacances, aujourdhui, admin, o
   const [glisse, setGlisse] = useState<{ r: Reservation; depart: string; cible: string; x0: number; y0: number; bouge: boolean } | null>(null);
   const dateSous = (x: number, y: number) =>
     (document.elementsFromPoint(x, y).find((el) => (el as HTMLElement).dataset?.date) as HTMLElement | undefined)?.dataset.date;
-  const apercu = glisse && glisse.bouge ? decaler(glisse.r, ecartJours(glisse.depart, glisse.cible)) : null;
-  const apercuLibre = apercu ? !reservations.some((o) => o.id !== glisse!.r.id && seGenent(apercu, o)) : false;
+  // Aperçu : pendant le glisser, puis tant que le déplacement attend sa confirmation
+  const apercu = glisse && glisse.bouge ? decaler(glisse.r, ecartJours(glisse.depart, glisse.cible)) : apercuForce?.p ?? null;
+  const idApercu = glisse && glisse.bouge ? glisse.r.id : apercuForce?.r.id;
+  const apercuLibre = apercu ? !reservations.some((o) => o.id !== idApercu && seGenent(apercu, o)) : false;
   const finGlisse = () => {
     if (!glisse) return;
     if (!glisse.bouge) onOuvrir(glisse.r);
@@ -212,7 +223,7 @@ function GrilleAnnee({ annee, mois, reservations, vacances, aujourdhui, admin, o
                       onKeyDown={admin ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOuvrir(r); } } : undefined}
                       title={`${r.occupant} · ${dateCourte(r.debut)} → ${dateCourte(r.fin)}${r.note ? ` · ${r.note}` : ""}${admin ? " · glisser pour déplacer" : ""}`}
                       style={{ gridColumn: `${debutCol} / ${finCol}`, gridRow: 1 }}
-                      className={`z-10 self-end mb-1.5 h-6 px-1.5 text-left text-[11px] font-semibold leading-6 text-white truncate shadow-sm hover:brightness-110 ${admin ? "cursor-grab active:cursor-grabbing touch-none select-none" : ""} ${glisse?.bouge && glisse.r.id === r.id ? "opacity-40" : ""} ${couleurBarre(r.occupant)} ${arrondi}`}>
+                      className={`z-10 self-end mb-1.5 h-6 px-1.5 text-left text-[11px] font-semibold leading-6 text-white truncate shadow-sm hover:brightness-110 ${admin ? "cursor-grab active:cursor-grabbing touch-none select-none" : ""} ${apercu && idApercu === r.id ? "opacity-40" : ""} ${couleurBarre(r.occupant)} ${arrondi}`}>
                       {r.occupant}
                     </button>
                   );
@@ -225,6 +236,35 @@ function GrilleAnnee({ annee, mois, reservations, vacances, aujourdhui, admin, o
     </div>
   );
 }
+
+/** Fenêtre de confirmation avant d'enregistrer un déplacement fait au glisser-déposer. */
+function ConfirmationDeplacement({ r, p, onConfirmer, onAnnuler }: { r: Reservation; p: Periode; onConfirmer: () => void; onAnnuler: () => void }) {
+  useEffect(() => {
+    const touche = (e: KeyboardEvent) => { if (e.key === "Escape") onAnnuler(); };
+    window.addEventListener("keydown", touche);
+    return () => window.removeEventListener("keydown", touche);
+  }, [onAnnuler]);
+  const periode = (x: Periode) => (x.debut === x.fin ? dateLongue(x.debut) : `du ${dateLongue(x.debut)} au ${dateLongue(x.fin)}`);
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onAnnuler}>
+      <div onClick={(e) => e.stopPropagation()} role="alertdialog" aria-modal="true" aria-labelledby="titre-deplacement" aria-describedby="texte-deplacement"
+        className="w-full sm:max-w-md bg-white rounded-t-2xl sm:rounded-2xl p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-4 shadow-xl">
+        <h2 id="titre-deplacement" className="font-bold">Déplacer la réservation ?</h2>
+        <div id="texte-deplacement" className="text-sm text-slate-700 space-y-2">
+          <p>Réservation de <strong>{r.occupant}</strong></p>
+          <p className="text-slate-500 line-through">{periode(r)}</p>
+          <p className="font-semibold text-emerald-800">{periode(p)}</p>
+        </div>
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={onAnnuler} className="text-sm px-3 py-2 rounded hover:bg-slate-100">Annuler</button>
+          <button type="button" autoFocus onClick={onConfirmer} className="text-sm px-4 py-2 rounded bg-sky-700 text-white font-semibold hover:bg-sky-800">Confirmer le déplacement</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const dateLongue = (d: string) => versDate(d).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
 
 function Legende({ admin, vacances, provisoires }: { admin: boolean; vacances: boolean; provisoires: boolean }) {
   return (
