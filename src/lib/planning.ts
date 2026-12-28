@@ -93,16 +93,6 @@ export const intervalle = (p: Periode) => {
   return `${a.getUTCDate()}${memeMois ? "" : ` ${MOIS_COURTS[a.getUTCMonth()]}`} → ${d.getUTCDate()} ${MOIS_COURTS[d.getUTCMonth()]}`;
 };
 
-/** Couleur stable par occupant, pour repérer d'un coup d'œil qui est là. */
-const COULEURS = ["bg-sky-100 text-sky-900 border-sky-300", "bg-emerald-100 text-emerald-900 border-emerald-300", "bg-amber-100 text-amber-900 border-amber-300",
-  "bg-rose-100 text-rose-900 border-rose-300", "bg-violet-100 text-violet-900 border-violet-300", "bg-teal-100 text-teal-900 border-teal-300",
-  "bg-orange-100 text-orange-900 border-orange-300", "bg-indigo-100 text-indigo-900 border-indigo-300"];
-export function couleurOccupant(occupant: string) {
-  let h = 0;
-  for (const c of occupant.trim().toLowerCase()) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return COULEURS[h % COULEURS.length];
-}
-
 /**
  * Plages encore réservables dans une période, d'après les nuits libres (dans l'ordre).
  * Ex. lun. → ven. avec un séjour qui part le mardi matin : il reste mar. → ven.
@@ -123,14 +113,6 @@ export function plagesLibres(periode: Periode, reservations: Periode[]): Periode
 /** La plus longue plage libre (la première en cas d'égalité), ou null si tout est pris. */
 export const plusLonguePlageLibre = (periode: Periode, reservations: Periode[]) =>
   plagesLibres(periode, reservations).reduce<Periode | null>((meilleure, p) => (!meilleure || jours(p) > jours(meilleure) ? p : meilleure), null);
-
-/** Couleur pleine par occupant pour les barres du planning (même répartition que couleurOccupant). */
-const BARRES = ["bg-sky-600", "bg-emerald-600", "bg-rose-500", "bg-violet-600", "bg-teal-600", "bg-orange-500", "bg-indigo-600", "bg-fuchsia-600"];
-export function couleurBarre(occupant: string) {
-  let h = 0;
-  for (const c of occupant.trim().toLowerCase()) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return BARRES[h % BARRES.length];
-}
 
 export const joursDuMois = (annee: number, mois: number) => new Date(Date.UTC(annee, mois + 1, 0)).getUTCDate();
 export const estWeekEnd = (iso: string) => [0, 6].includes(versDate(iso).getUTCDay());

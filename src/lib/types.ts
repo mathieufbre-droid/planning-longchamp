@@ -1,3 +1,4 @@
+import type { Famille } from "@/lib/familles";
 import type { TypeReservation } from "@/lib/planning";
 
 export type Role = "ADMINISTRATEUR" | "LECTEUR";
@@ -11,6 +12,7 @@ export interface Profil {
   actif: boolean;
   /** Mathieu : seul à pouvoir nommer et gérer les administrateurs. */
   proprietaire: boolean;
+  famille: Famille;
 }
 
 export interface Reservation {
@@ -19,6 +21,8 @@ export interface Reservation {
   fin: string;
   type: TypeReservation;
   occupant: string;
+  /** Donne la couleur de la réservation sur le planning. */
+  famille: Famille;
   /** Nuitées saisies dans la réservation (0 = pas encore renseigné). */
   nuitees: number;
   note: string;

@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { dateCourte, jours, nuits, verifierPeriode, type TypeReservation } from "@/lib/planning";
+import { cleOccupant, type Famille, type Occupant } from "@/lib/familles";
+import { CasesFamille } from "@/components/ChoixFamille";
 import { LIBELLES_TYPE, messageErreur, type Reservation } from "@/lib/types";
 
 export interface Brouillon {
@@ -12,18 +14,25 @@ export interface Brouillon {
   fin: string;
   type: TypeReservation;
   occupant: string;
+  famille: Famille;
   /** Texte saisi, pour laisser le champ vide pendant la frappe */
   nuitees: string;
   note: string;
 }
 
 /** Fenêtre de création / modification d'une réservation (lecture seule pour les lecteurs). */
-export default function FicheReservation({ brouillon, admin, reservations, occupantsConnus, onFermer, onEnregistre }: {
-  brouillon: Brouillon; admin: boolean; reservations: Reservation[]; occupantsConnus: string[];
+export default function FicheReservation({ brouillon, admin, reservations, occupantsConnus, familles, onFermer, onEnregistre }: {
+  brouillon: Brouillon; admin: boolean; reservations: Reservation[]; occupantsConnus: string[]; familles: Pick<Occupant, "cle" | "famille">[];
   onFermer: () => void; onEnregistre: () => void;
 }) {
   const supabase = useMemo(() => createClient(), []);
   const [f, setF] = useState(brouillon);
+  // Tant qu'aucune famille n'est cochée à la main, une nouvelle réservation reprend celle déjà connue pour l'occupant
+  const [familleChoisie, setFamilleChoisie] = useState(Boolean(brouillon.id));
+  const changerOccupant = (occupant: string) => setF({
+    ...f, occupant,
+    famille: familleChoisie ? f.famille : familles.find((o) => o.cle === cleOccupant(occupant))?.famille ?? "AUTRE",
+  });
   const [erreur, setErreur] = useState("");
   const [envoi, setEnvoi] = useState(false);
   const [confirmerSuppression, setConfirmerSuppression] = useState(false);
@@ -40,7 +49,7 @@ export default function FicheReservation({ brouillon, admin, reservations, occup
       ?? (/^\d+$/.test(f.nuitees.trim()) && +f.nuitees >= 1 && +f.nuitees <= 5000 ? null : "Indiquez le nombre de nuitées (au moins 1).");
     if (probleme) return setErreur(probleme);
     setEnvoi(true);
-    const valeurs = { debut: f.debut, fin: f.fin, type: f.type, occupant: f.occupant.trim(), nuitees: Number(f.nuitees), note: f.note.trim() };
+    const valeurs = { debut: f.debut, fin: f.fin, type: f.type, occupant: f.occupant.trim(), famille: f.famille, nuitees: Number(f.nuitees), note: f.note.trim() };
     const { error } = f.id
       ? await supabase.from("reservations").update(valeurs).eq("id", f.id)
       : await supabase.from("reservations").insert(valeurs);
@@ -64,7 +73,7 @@ export default function FicheReservation({ brouillon, admin, reservations, occup
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onFermer}>
       <form onSubmit={enregistrer} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="titre-fiche"
-        className="w-full sm:max-w-md max-h-[90dvh] overflow-y-auto bg-white rounded-t-2xl sm:rounded-2xl p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-4 shadow-xl">
+        className="w-full sm:max-w-lg max-h-[90dvh] overflow-y-auto bg-white rounded-t-2xl sm:rounded-2xl p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-4 shadow-xl">
         <div className="flex items-center justify-between">
           <h2 id="titre-fiche" className="font-bold">
             {!admin ? "Réservation" : f.id ? "Modifier la réservation" : `Réserver ${f.type === "AUTRE" ? "des dates" : f.type === "SEMAINE" ? "la semaine" : "le week-end"}`}
@@ -91,12 +100,19 @@ export default function FicheReservation({ brouillon, admin, reservations, occup
           </select>
         </label>
 
-        <label className="text-sm space-y-1 block">
-          <span className="text-slate-600">Occupant</span>
-          <input required disabled={!admin} list="occupants" placeholder="Ex. : Famille Martin" value={f.occupant}
-            onChange={(e) => setF({ ...f, occupant: e.target.value })} className={champ} autoFocus={admin} />
-          <datalist id="occupants">{occupantsConnus.map((o) => <option key={o} value={o} />)}</datalist>
-        </label>
+        <div className="grid grid-cols-2 gap-3">
+          <label className="text-sm space-y-1 block">
+            <span className="text-slate-600">Occupant</span>
+            <input required disabled={!admin} list="occupants" placeholder="Ex. : Famille Martin" value={f.occupant}
+              onChange={(e) => changerOccupant(e.target.value)} className={champ} autoFocus={admin} />
+            <datalist id="occupants">{occupantsConnus.map((o) => <option key={o} value={o} />)}</datalist>
+          </label>
+          <fieldset className="text-sm space-y-1">
+            <legend className="text-slate-600">Famille</legend>
+            <CasesFamille nom="famille" valeur={f.famille} disabled={!admin} className="space-y-1.5"
+              onChanger={(famille) => { setFamilleChoisie(true); setF({ ...f, famille }); }} />
+          </fieldset>
+        </div>
 
         <label className="text-sm space-y-1 block">
           <span className="text-slate-600">Nombre de nuitées</span>

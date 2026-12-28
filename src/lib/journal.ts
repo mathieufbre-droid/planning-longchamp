@@ -1,4 +1,5 @@
 // Mise en phrases des lignes du journal des modifications.
+import { libelleFamille } from "./familles.ts";
 import { dateCourte } from "./planning.ts";
 
 export type ActionJournal = "AJOUT" | "MODIFICATION" | "SUPPRESSION";
@@ -19,6 +20,7 @@ export interface EntreeJournal {
 const TYPES: Record<string, string> = { SEMAINE: "semaine", WEEK_END: "week-end", AUTRE: "séjour" };
 const ROLES: Record<string, string> = { ADMINISTRATEUR: "administrateur", LECTEUR: "lecteur" };
 const txt = (v: unknown) => (v === null || v === undefined || v === "" ? "—" : String(v));
+const famille = (v: unknown) => (v ? libelleFamille(v) : "—");
 const annee = (iso: unknown) => String(iso).slice(0, 4);
 const euros = (v: unknown) => (v === null || v === undefined || v === "" ? "—" : `${Number(v).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`);
 
@@ -34,10 +36,10 @@ const nomMembre = (m: Record<string, unknown>) => {
 function differences(e: EntreeJournal): string[] {
   const a = e.avant ?? {}, b = e.apres ?? {};
   const champs: [string, string, (v: unknown) => string][] = e.objet === "RESERVATION"
-    ? [["occupant", "occupant", txt], ["nb_occupants", "nombre d'occupants", txt], ["nuitees", "nuitées", txt], ["debut", "premier jour", (v) => `${dateCourte(String(v))} ${annee(v)}`],
+    ? [["occupant", "occupant", txt], ["famille", "famille", famille], ["nb_occupants", "nombre d'occupants", txt], ["nuitees", "nuitées", txt], ["debut", "premier jour", (v) => `${dateCourte(String(v))} ${annee(v)}`],
        ["fin", "dernier jour", (v) => `${dateCourte(String(v))} ${annee(v)}`], ["type", "type", (v) => TYPES[String(v)] ?? txt(v)], ["note", "note", txt],
        ["montant", "montant à payer", euros], ["paye", "payé", (v) => (v ? "oui" : "non")]]
-    : [["prenom", "prénom", txt], ["nom", "nom", txt], ["role", "rôle", (v) => ROLES[String(v)] ?? txt(v)]];
+    : [["prenom", "prénom", txt], ["nom", "nom", txt], ["role", "rôle", (v) => ROLES[String(v)] ?? txt(v)], ["famille", "famille", famille]];
   const liste = champs.filter(([k]) => JSON.stringify(a[k]) !== JSON.stringify(b[k])).map(([k, libelle, f]) => `${libelle} : ${f(a[k])} → ${f(b[k])}`);
   if (e.objet === "MEMBRE" && a.actif !== b.actif) liste.push(b.actif ? "accès activé" : "accès retiré");
   if (e.objet === "MEMBRE" && b.mot_de_passe) liste.push("mot de passe changé");

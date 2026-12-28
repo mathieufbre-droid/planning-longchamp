@@ -20,6 +20,11 @@ test("membre activé et promu", () => {
   assert.deepEqual(d.detail, ["rôle : lecteur → administrateur", "accès activé"]);
 });
 
+test("changement de famille", () => {
+  const e = decrire({ ...base, action: "MODIFICATION", objet: "RESERVATION", avant: { ...resa, famille: "AUTRE" }, apres: { ...resa, famille: "BRUNO_VERO" } } as EntreeJournal);
+  assert.deepEqual(e.detail, ["famille : Autre → Famille Bruno Vero"]);
+});
+
 test("heure de Paris", () => {
   assert.match(horodatage("2026-11-23T07:47:00Z"), /08:47/);
 });

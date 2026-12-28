@@ -4,25 +4,44 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { UserPlus } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { DOMAINE_IDENTIFIANTS } from "@/lib/identifiant";
+import { cleOccupant, regrouperOccupants, type Famille, type Occupant } from "@/lib/familles";
+import { CasesFamille, ListeFamille } from "@/components/ChoixFamille";
 import { LIBELLES_ROLE, messageErreur, type Profil, type Role } from "@/lib/types";
 
 /** Membres de la famille : ajout, activation, rôle, nom affiché, mot de passe. Réservé à Mathieu (propriétaire). */
 export default function GestionMembres({ moi, proprietaire }: { moi: string; proprietaire: boolean }) {
   const supabase = useMemo(() => createClient(), []);
   const [membres, setMembres] = useState<Profil[]>([]);
+  const [occupants, setOccupants] = useState<Occupant[]>([]);
   const [message, setMessage] = useState("");
   const [succes, setSucces] = useState("");
   const [mdpOuvert, setMdpOuvert] = useState<string | null>(null);
 
   const charger = useCallback(async () => {
-    const { data } = await supabase.from("membres").select("id, nom, prenom, email, role, actif, proprietaire").order("actif").order("prenom");
-    setMembres((data as Profil[]) ?? []);
+    const [{ data, error }, { data: reservations, error: erreurReservations }] = await Promise.all([
+      supabase.from("membres").select("id, nom, prenom, email, role, actif, proprietaire, famille").order("actif").order("prenom"),
+      supabase.from("reservations").select("occupant, famille").order("debut"),
+    ]);
+    if (error || erreurReservations) setMessage(messageErreur(error ?? erreurReservations));
+    const liste = (data as Profil[]) ?? [];
+    setMembres(liste);
+    // Un occupant qui a un compte suit la famille de son compte : il n'est pas répété dans la liste des occupants
+    const comptes = new Set(liste.map((m) => cleOccupant(`${m.prenom} ${m.nom}`)));
+    setOccupants(regrouperOccupants((reservations ?? []) as { occupant: string; famille: Famille }[]).filter((o) => !comptes.has(o.cle)));
   }, [supabase]);
 
   useEffect(() => { charger(); }, [charger]);
 
-  const maj = async (id: string, changements: Partial<Pick<Profil, "role" | "actif" | "nom" | "prenom">>) => {
+  const maj = async (id: string, changements: Partial<Pick<Profil, "role" | "actif" | "nom" | "prenom" | "famille">>) => {
     const { error } = await supabase.from("membres").update(changements).eq("id", id);
+    setMessage(error ? messageErreur(error) : "");
+    setSucces("");
+    charger();
+  };
+
+  const majOccupant = async (o: Occupant, famille: Famille) => {
+    setOccupants((os) => os.map((x) => (x.cle === o.cle ? { ...x, famille } : x)));
+    const { error } = await supabase.from("reservations").update({ famille }).in("occupant", o.variantes);
     setMessage(error ? messageErreur(error) : "");
     setSucces("");
     charger();
@@ -42,7 +61,7 @@ export default function GestionMembres({ moi, proprietaire }: { moi: string; pro
   const enAttente = membres.filter((m) => !m.actif).length;
 
   return (
-    <main className="max-w-5xl mx-auto p-4 pb-24 md:p-8 space-y-4">
+    <main className="max-w-6xl mx-auto p-4 pb-24 md:p-8 space-y-4">
       <h1 className="text-lg font-bold">Membres</h1>
       <div className="text-sm text-slate-600 space-y-1">
         <p><strong>Administrateur</strong> : réserve, modifie et supprime les séjours, tient le récapitulatif. <strong>Lecteur</strong> : consulte le planning.</p>
@@ -55,27 +74,28 @@ export default function GestionMembres({ moi, proprietaire }: { moi: string; pro
       <div className="hidden md:block bg-white border rounded-xl overflow-x-auto">
         <table className="w-full text-sm text-left">
           <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-            <tr><th className="p-3">Prénom</th><th className="p-3">Nom</th><th className="p-3">Identifiant</th><th className="p-3">Rôle</th><th className="p-3">Accès</th><th className="p-3">Mot de passe</th></tr>
+            <tr><th className="px-2 py-3">Prénom</th><th className="px-2 py-3">Nom</th><th className="px-2 py-3">Identifiant</th><th className="px-2 py-3">Rôle</th><th className="px-2 py-3">Accès</th><th className="px-2 py-3">Mot de passe</th><th className="px-2 py-3">Famille</th></tr>
           </thead>
           <tbody className="divide-y">
             {membres.map((m) => (
               <tr key={m.id} className={m.actif ? "" : "bg-amber-50/50"}>
-                <td className="p-3"><ChampTexte valeur={m.prenom} placeholder="Prénom" disabled={!gerable(m)} onValider={(prenom) => maj(m.id, { prenom })} /></td>
-                <td className="p-3"><ChampTexte valeur={m.nom} placeholder="Nom" disabled={!gerable(m)} onValider={(nom) => maj(m.id, { nom })} /></td>
-                <td className="p-3 text-slate-600">{identifiant(m.email)}{m.proprietaire && <span className="ml-1 text-xs text-sky-700">(propriétaire)</span>}</td>
-                <td className="p-3">
+                <td className="px-2 py-3"><ChampTexte valeur={m.prenom} placeholder="Prénom" disabled={!gerable(m)} onValider={(prenom) => maj(m.id, { prenom })} /></td>
+                <td className="px-2 py-3"><ChampTexte valeur={m.nom} placeholder="Nom" disabled={!gerable(m)} onValider={(nom) => maj(m.id, { nom })} /></td>
+                <td className="px-2 py-3 text-slate-600">{identifiant(m.email)}{m.proprietaire && <span className="ml-1 text-xs text-sky-700">(propriétaire)</span>}</td>
+                <td className="px-2 py-3">
                   <select value={m.role} disabled={!roleModifiable(m)} onChange={(e) => maj(m.id, { role: e.target.value as Role })} className={champ} aria-label={`Rôle de ${m.email}`}>
                     {(Object.keys(LIBELLES_ROLE) as Role[]).map((r) => <option key={r} value={r}>{LIBELLES_ROLE[r]}</option>)}
                   </select>
                 </td>
-                <td className="p-3">
+                <td className="px-2 py-3">
                   <input type="checkbox" checked={m.actif} disabled={m.id === moi || !gerable(m)} onChange={(e) => maj(m.id, { actif: e.target.checked })} aria-label={`Activer ${m.email}`} />
                 </td>
-                <td className="p-3 whitespace-nowrap">
+                <td className="px-2 py-3 whitespace-nowrap">
                   {!gerable(m) ? <span className="text-xs text-slate-400">Réservé à Mathieu</span> : mdpOuvert === m.id
                     ? <NouveauMotDePasse onValider={(mdp) => changerMotDePasse(m, mdp)} onAnnuler={() => setMdpOuvert(null)} />
                     : <button type="button" onClick={() => setMdpOuvert(m.id)} className="text-xs px-2 py-1 rounded border hover:bg-slate-100">Changer</button>}
                 </td>
+                <td className="px-2 py-3"><ListeFamille valeur={m.famille} onChanger={(famille) => maj(m.id, { famille })} libelle={`Famille de ${m.prenom || identifiant(m.email)}`} /></td>
               </tr>
             ))}
           </tbody>
@@ -104,9 +124,24 @@ export default function GestionMembres({ moi, proprietaire }: { moi: string; pro
                 ? <NouveauMotDePasse onValider={(mdp) => changerMotDePasse(m, mdp)} onAnnuler={() => setMdpOuvert(null)} />
                 : <button type="button" onClick={() => setMdpOuvert(m.id)} className="text-sm px-3 py-1.5 rounded border hover:bg-slate-100">Changer le mot de passe</button>}
             </div>
+            <div className="px-1.5"><ListeFamille valeur={m.famille} onChanger={(famille) => maj(m.id, { famille })} libelle={`Famille de ${m.prenom || identifiant(m.email)}`} /></div>
           </li>
         ))}
       </ul>
+      {occupants.length > 0 && (
+        <section className="space-y-2 pt-2">
+          <h2 className="font-bold">Occupants</h2>
+          <p className="text-sm text-slate-600">Cochez la famille de chaque occupant : toutes ses réservations prennent la couleur de cette famille sur le planning. Les occupants qui ont un compte suivent la famille choisie ci-dessus.</p>
+          <ul className="bg-white border rounded-xl divide-y">
+            {occupants.map((o) => (
+              <li key={o.cle} className="p-3 flex flex-col lg:flex-row lg:items-center gap-2 lg:gap-4">
+                <p className="text-sm font-medium lg:flex-1">{o.nom} <span className="font-normal text-slate-500">· {o.nb} réservation{o.nb > 1 ? "s" : ""}</span></p>
+                <CasesFamille nom={`famille-${o.cle}`} valeur={o.famille} onChanger={(famille) => majOccupant(o, famille)} className="grid grid-cols-2 lg:flex gap-x-4 gap-y-2" />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <p className="text-xs text-slate-500">Décocher « Accès » retire immédiatement l&apos;accès au planning. Un membre invité par email depuis Supabase apparaît ici désactivé jusqu&apos;à ce que vous cochiez « Accès ».</p>
     </main>
   );
@@ -128,7 +163,7 @@ const identifiant = (email: string) => email.endsWith(`@${DOMAINE_IDENTIFIANTS}`
 
 function FormulaireAjout({ proprietaire, onAjoute, onErreur }: { proprietaire: boolean; onAjoute: (nom: string) => void; onErreur: (e: string) => void }) {
   const supabase = useMemo(() => createClient(), []);
-  const vide = { prenom: "", nom: "", identifiant: "", motDePasse: "", role: "LECTEUR" as Role };
+  const vide = { prenom: "", nom: "", identifiant: "", motDePasse: "", role: "LECTEUR" as Role, famille: "AUTRE" as Famille };
   const [f, setF] = useState(vide);
   const [envoi, setEnvoi] = useState(false);
   const [ouvert, setOuvert] = useState(false);
@@ -137,11 +172,13 @@ function FormulaireAjout({ proprietaire, onAjoute, onErreur }: { proprietaire: b
   const ajouter = async (e: React.FormEvent) => {
     e.preventDefault();
     setEnvoi(true);
-    const { error } = await supabase.rpc("ajouter_membre", {
+    const { data: id, error } = await supabase.rpc("ajouter_membre", {
       p_identifiant: f.identifiant, p_mot_de_passe: f.motDePasse, p_prenom: f.prenom, p_nom: f.nom, p_role: f.role,
     });
+    if (error) { setEnvoi(false); return onErreur(messageErreur(error)); }
+    // Le compte est créé : un échec ici n'empêche rien, la famille se choisit aussi dans la liste
+    if (f.famille !== "AUTRE") await supabase.from("membres").update({ famille: f.famille }).eq("id", id);
     setEnvoi(false);
-    if (error) return onErreur(messageErreur(error));
     onAjoute([f.prenom, f.nom].filter(Boolean).join(" ") || f.identifiant);
     setF(vide);
     setOuvert(false);
@@ -157,7 +194,7 @@ function FormulaireAjout({ proprietaire, onAjoute, onErreur }: { proprietaire: b
   return (
     <form onSubmit={ajouter} className="bg-white border rounded-xl p-4 space-y-3">
       <h2 className="font-semibold text-sm flex items-center gap-2"><UserPlus size={16} /> Ajouter un membre</h2>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <label className="text-sm space-y-1"><span className="text-slate-600">Prénom</span>
           <input value={f.prenom} onChange={(e) => setF({ ...f, prenom: e.target.value })} className={champ} /></label>
         <label className="text-sm space-y-1"><span className="text-slate-600">Nom</span>
@@ -172,6 +209,8 @@ function FormulaireAjout({ proprietaire, onAjoute, onErreur }: { proprietaire: b
           <select value={f.role} disabled={!proprietaire} onChange={(e) => setF({ ...f, role: e.target.value as Role })} className={champ}>
             {(Object.keys(LIBELLES_ROLE) as Role[]).map((r) => <option key={r} value={r} disabled={r === "ADMINISTRATEUR" && !proprietaire}>{LIBELLES_ROLE[r]}</option>)}
           </select></label>
+        <label className="text-sm space-y-1"><span className="text-slate-600">Famille</span>
+          <ListeFamille valeur={f.famille} onChanger={(famille) => setF({ ...f, famille })} className="w-full" /></label>
       </div>
       <div className="flex gap-2">
         <button disabled={envoi} className="text-sm px-4 py-2 rounded bg-sky-700 text-white font-semibold hover:bg-sky-800 disabled:opacity-60">
