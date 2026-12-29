@@ -4,9 +4,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, Plus } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import {
-  couleurBarre, dateCourte, decaler, ecartJours, estWeekEnd, nuitPrise, seGenent, typePour, jours, joursDuMois, nomMois, nomMoisCourt, periodeAReserver, semainesDeLAnnee, versDate, versIso,
+  dateCourte, decaler, ecartJours, estWeekEnd, nuitPrise, seGenent, typePour, jours, joursDuMois, nomMois, nomMoisCourt, periodeAReserver, semainesDeLAnnee, versDate, versIso,
   type Periode, type TypeReservation,
 } from "@/lib/planning";
+import { couleurFamille, FAMILLES, libelleFamille, regrouperOccupants, type Famille, type Occupant } from "@/lib/familles";
 import { messageErreur, type Reservation } from "@/lib/types";
 import { vacancesSur, type Vacances } from "@/lib/vacances";
 import ChoixAnnee from "@/components/ChoixAnnee";
@@ -17,6 +18,7 @@ export default function PlanningAnnuel({ annee, admin, vacances }: { annee: numb
   const supabase = useMemo(() => createClient(), []);
   const [reservations, setReservations] = useState<Reservation[]>([]);
   const [occupantsConnus, setOccupantsConnus] = useState<string[]>([]);
+  const [familles, setFamilles] = useState<Pick<Occupant, "cle" | "famille">[]>([]);
   const [erreur, setErreur] = useState("");
   const [fiche, setFiche] = useState<Brouillon | null>(null);
   const [passesVisibles, setPassesVisibles] = useState(false);
@@ -29,23 +31,29 @@ export default function PlanningAnnuel({ annee, admin, vacances }: { annee: numb
   const charger = useCallback(async () => {
     const debut = `${annee}-01-01`;
     const fin = semainesDeLAnnee(annee).at(-1)!.fin;
-    const [{ data, error }, { data: membres }] = await Promise.all([
-      supabase.from("reservations").select("id, debut, fin, type, occupant, nuitees, note")
+    const [{ data, error }, { data: membres }, { data: toutes }] = await Promise.all([
+      supabase.from("reservations").select("id, debut, fin, type, occupant, famille, nuitees, note")
         .lte("debut", fin).gte("fin", debut).order("debut"),
-      supabase.from("membres").select("prenom, nom").eq("actif", true),
+      supabase.from("membres").select("prenom, nom, famille").eq("actif", true),
+      // Toutes années confondues : pour proposer la famille déjà connue d'un occupant
+      supabase.from("reservations").select("occupant, famille").order("debut"),
     ]);
     setErreur(error ? messageErreur(error) : "");
     const liste = (data as Reservation[]) ?? [];
     setReservations(liste);
     const noms = new Set<string>();
-    (membres ?? []).forEach((m: { prenom: string; nom: string }) => { const n = [m.prenom, m.nom].filter(Boolean).join(" "); if (n) noms.add(n); });
+    const parMembre = ((membres ?? []) as { prenom: string; nom: string; famille: Famille }[])
+      .map((m) => ({ occupant: [m.prenom, m.nom].filter(Boolean).join(" "), famille: m.famille })).filter((m) => m.occupant);
+    parMembre.forEach((m) => noms.add(m.occupant));
+    // La famille du compte passe en dernier : elle l'emporte sur celle des réservations
+    setFamilles(regrouperOccupants([...((toutes ?? []) as { occupant: string; famille: Famille }[]), ...parMembre]));
     liste.forEach((r) => noms.add(r.occupant));
     setOccupantsConnus([...noms].sort((a, b) => a.localeCompare(b, "fr")));
   }, [supabase, annee]);
 
   useEffect(() => { charger(); }, [charger]);
 
-  const nouvelle = (p: Periode, type: TypeReservation) => setFiche({ debut: p.debut, fin: p.fin, type, occupant: "", nuitees: "", note: "" });
+  const nouvelle = (p: Periode, type: TypeReservation) => setFiche({ debut: p.debut, fin: p.fin, type, occupant: "", famille: "AUTRE", nuitees: "", note: "" });
   const ouvrir = (r: Reservation) => setFiche({ ...r, nuitees: r.nuitees ? String(r.nuitees) : "" });
 
   // Déplacement par glisser-déposer, avec possibilité d'annuler
@@ -114,7 +122,7 @@ export default function PlanningAnnuel({ annee, admin, vacances }: { annee: numb
           onConfirmer={() => deplacer(aConfirmer.r, aConfirmer.p)} onAnnuler={() => setAConfirmer(null)} />
       )}
       {fiche && (
-        <FicheReservation brouillon={fiche} admin={admin} reservations={reservations} occupantsConnus={occupantsConnus}
+        <FicheReservation brouillon={fiche} admin={admin} reservations={reservations} occupantsConnus={occupantsConnus} familles={familles}
           onFermer={() => setFiche(null)} onEnregistre={() => { setFiche(null); charger(); }} />
       )}
     </main>
@@ -126,7 +134,7 @@ const iso = (annee: number, mois: number, jour: number) => `${annee}-${String(mo
 
 /**
  * Vue synthétique : une ligne par mois, une colonne par jour (1 → 31).
- * Week-ends sur fond gris, vacances scolaires soulignées en ambre, réservations en barres de couleur avec le nom.
+ * Week-ends sur fond gris, vacances scolaires soulignées en ambre, réservations en barres à la couleur de la famille avec le nom.
  */
 function GrilleAnnee({ annee, mois, reservations, vacances, aujourdhui, admin, onReserver, onOuvrir, onDeplacer, apercuForce }: {
   annee: number; mois: number[]; reservations: Reservation[]; vacances: Vacances[]; aujourdhui: string; admin: boolean;
@@ -221,9 +229,9 @@ function GrilleAnnee({ annee, mois, reservations, vacances, aujourdhui, admin, o
                       onPointerUp={admin ? finGlisse : undefined}
                       onPointerCancel={admin ? () => setGlisse(null) : undefined}
                       onKeyDown={admin ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOuvrir(r); } } : undefined}
-                      title={`${r.occupant} · ${dateCourte(r.debut)} → ${dateCourte(r.fin)}${r.note ? ` · ${r.note}` : ""}${admin ? " · glisser pour déplacer" : ""}`}
+                      title={`${r.occupant} · ${libelleFamille(r.famille)} · ${dateCourte(r.debut)} → ${dateCourte(r.fin)}${r.note ? ` · ${r.note}` : ""}${admin ? " · glisser pour déplacer" : ""}`}
                       style={{ gridColumn: `${debutCol} / ${finCol}`, gridRow: 1 }}
-                      className={`z-10 self-end mb-1.5 h-6 px-1.5 text-left text-[11px] font-semibold leading-6 text-white truncate shadow-sm hover:brightness-110 ${admin ? "cursor-grab active:cursor-grabbing touch-none select-none" : ""} ${apercu && idApercu === r.id ? "opacity-40" : ""} ${couleurBarre(r.occupant)} ${arrondi}`}>
+                      className={`z-10 self-end mb-1.5 h-6 px-1.5 text-left text-[11px] font-semibold leading-6 text-white truncate shadow-sm hover:brightness-110 ${admin ? "cursor-grab active:cursor-grabbing touch-none select-none" : ""} ${apercu && idApercu === r.id ? "opacity-40" : ""} ${couleurFamille(r.famille)} ${arrondi}`}>
                       {r.occupant}
                     </button>
                   );
@@ -269,6 +277,7 @@ const dateLongue = (d: string) => versDate(d).toLocaleDateString("fr-FR", { week
 function Legende({ admin, vacances, provisoires }: { admin: boolean; vacances: boolean; provisoires: boolean }) {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
+      {FAMILLES.map((f) => <span key={f.code} className="flex items-center gap-1.5 font-medium text-slate-700"><span className={`w-4 h-3 rounded-sm ${f.couleur}`} /> {f.libelle}</span>)}
       <span className="flex items-center gap-1.5"><span className="w-4 h-3 rounded-sm bg-slate-200/70 border border-slate-300" /> Samedi et dimanche</span>
       {vacances && <span className="flex items-center gap-1.5"><span className="w-4 h-1 bg-amber-400" /> Vacances scolaires zone A (Lyon)</span>}
       {provisoires && <span className="flex items-center gap-1.5"><span className="w-4 h-1 bg-amber-200" /> Dates provisoires (calendrier pas encore publié)</span>}

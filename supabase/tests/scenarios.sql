@@ -254,4 +254,29 @@ BEGIN
   RAISE NOTICE 'Nuitées : OK';
 END $$;
 
+-- ---------- Familles ----------
+DO $$
+DECLARE n INT;
+BEGIN
+  INSERT INTO reservations (debut, fin, occupant) VALUES ('2029-01-01','2029-01-05','paul martin ');
+  INSERT INTO reservations (debut, fin, occupant, famille) VALUES ('2029-02-05','2029-02-09','Voisins', 'DENIS_EVELYNE');
+  IF (SELECT famille FROM reservations WHERE occupant = 'paul martin ') <> 'AUTRE' THEN RAISE EXCEPTION 'famille par défaut différente de AUTRE'; END IF;
+  UPDATE membres SET prenom = 'Paul', nom = 'Martin', role = 'LECTEUR', famille = 'BRUNO_VERO' WHERE email = 'lecteur@x.fr';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN RAISE EXCEPTION 'famille du membre non modifiée'; END IF;
+  IF (SELECT famille FROM reservations WHERE occupant = 'paul martin ') <> 'BRUNO_VERO' THEN RAISE EXCEPTION 'famille du membre non reportée'; END IF;
+  IF (SELECT famille FROM reservations WHERE occupant = 'Voisins') <> 'DENIS_EVELYNE' THEN RAISE EXCEPTION 'famille d''un autre occupant modifiée'; END IF;
+END $$;
+SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000b',false);
+DO $$
+DECLARE n INT;
+BEGIN
+  UPDATE membres SET famille = 'AUTRE'; GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'un membre a changé sa famille'; END IF;
+  UPDATE reservations SET famille = 'AUTRE'; GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'un lecteur a changé la famille d''une réservation'; END IF;
+END $$;
+SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false);
+DELETE FROM reservations WHERE occupant IN ('paul martin ', 'Voisins');
+
 \echo 'TOUS LES SCÉNARIOS PASSENT'
